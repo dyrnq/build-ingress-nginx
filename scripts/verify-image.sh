@@ -52,8 +52,26 @@ for platform in "${WANTED[@]}"; do
 done
 
 echo
-echo "--- nginx version (pulled natively, amd64) ---"
-docker run --rm --platform linux/amd64 "${IMAGE}" nginx -V 2>&1 | head -3 || true
+echo "--- nginx version (amd64) ---"
+# Two ways to run the image, because the two clients reach the local
+# registry differently:
+#   - `docker run` uses the daemon, which trusts localhost by default
+#   - `docker buildx build` uses the builder, which is the one configured
+#     with buildkitd.toml for the plain-http local registry
+nginx_version() {
+  local out tmp
+  out="$(docker run --rm --platform linux/amd64 "${IMAGE}" nginx -V 2>&1 | head -3 || true)"
+  if [ -z "${out}" ]; then
+    tmp="$(mktemp -d)"
+    printf 'FROM %s\nRUN nginx -V 2>&1 | head -3\n' "${IMAGE}" > "${tmp}/Dockerfile"
+    out="$(docker buildx build --platform linux/amd64 \
+             --file "${tmp}/Dockerfile" "${tmp}" 2>&1 \
+           | grep -i 'nginx version:' | head -3 || true)"
+  fi
+  echo "${out}" | sed 's/^/    /'
+  [ -n "${out}" ]
+}
+nginx_version || echo "    (could not run the image to read the nginx version)"
 
 echo
 echo "--- labels ---"

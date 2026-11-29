@@ -65,7 +65,7 @@ registry:
 	  echo "==> local registry already running"; \
 	else \
 	  docker run -d --restart=always --name build-ingress-nginx-registry \
-	    -p 5000:5000 registry:2; \
+	    -p 127.0.0.1:5000:5000 registry:2; \
 	fi
 
 # The builder shares the host network so that it can reach the local registry

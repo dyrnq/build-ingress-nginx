@@ -26,6 +26,12 @@ set -Eeo pipefail
 # nothing here may reach a public registry.
 LOCAL_REGISTRY="localhost:5000"
 
+# Name of the nginx base image inside that registry. The upstream
+# rootfs/Dockerfile takes the base as "ARG BASE_IMAGE", so this name is
+# entirely ours to choose. The base is never published, so no Docker Hub
+# repository is occupied by this name.
+BASE_IMAGE_NAME="nginx"
+
 target="${target:-controller}"
 platforms="${platforms:-linux/amd64,linux/arm/v7,linux/arm64}"
 version="${version:-v1.15.16}"
@@ -73,14 +79,14 @@ case "${target}" in
     context="${source_dir}/images/nginx/rootfs"
     dockerfile="${context}/Dockerfile"
     build_args=()
-    tags=(--tag "${LOCAL_REGISTRY}/nginx:${base_tag}")
+    tags=(--tag "${LOCAL_REGISTRY}/${BASE_IMAGE_NAME}:${base_tag}")
     ;;
   controller)
     # Layer 2: the controller image, laid on top of the base we just built.
     context="${source_dir}/rootfs"
     dockerfile="${context}/Dockerfile"
     build_args=(
-      --build-arg "BASE_IMAGE=${LOCAL_REGISTRY}/nginx:${base_tag}"
+      --build-arg "BASE_IMAGE=${LOCAL_REGISTRY}/${BASE_IMAGE_NAME}:${base_tag}"
       --build-arg "VERSION=${version}"
       --build-arg "COMMIT_SHA=${commit_sha}"
       --build-arg "BUILD_ID=${build_id}"
@@ -94,7 +100,7 @@ case "${target}" in
     context="${source_dir}/rootfs"
     dockerfile="${context}/Dockerfile-chroot"
     build_args=(
-      --build-arg "BASE_IMAGE=${LOCAL_REGISTRY}/nginx:${base_tag}"
+      --build-arg "BASE_IMAGE=${LOCAL_REGISTRY}/${BASE_IMAGE_NAME}:${base_tag}"
       --build-arg "VERSION=${version}"
       --build-arg "COMMIT_SHA=${commit_sha}"
       --build-arg "BUILD_ID=${build_id}"

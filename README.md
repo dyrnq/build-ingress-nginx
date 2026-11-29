@@ -171,6 +171,9 @@ The builder shares the host network (`driver-opt network=host`), otherwise
 `buildkitd.toml` declares that registry as insecure, since it speaks plain
 HTTP.
 
+The registry is published on `127.0.0.1:5000` only, so it stays on the
+runner's loopback and is not reachable from outside the runner.
+
 ---
 
 ## 4. Usage
@@ -231,10 +234,11 @@ The targets would be:
 | controller-chroot | `dyrnq/ingress-nginx-controller-chroot:<version>` | `dyrnq/controller-chroot:<version>` |
 
 The nginx base needs **no repository of its own** -- the controller image
-contains it. If a base image ever does need to be published, `nginx` would be
-a poor name to occupy on Docker Hub; something like
-`ingress-nginx-base-nginx` (mirroring the upstream `ingress-nginx/nginx`
-layout) would be the better choice.
+contains it. Since it is never published, the plain `nginx` name in the local
+registry occupies nothing on Docker Hub. Should a base image ever need to be
+published, it should not be called `nginx`; `ingress-nginx-base-nginx`
+(mirroring the upstream `ingress-nginx/nginx` layout) would be the better
+choice.
 
 `dyrnq/image_sync` already has `copy-ingress-nginx-controller.yml`, which
 copies `registry.k8s.io/ingress-nginx/controller` to
