@@ -218,7 +218,11 @@ same three that upstream's `v1.15.1` ships.
 
 `make controller` and `make chroot` depend on `make base`, so the base is
 never missing -- and `make base` is skipped when the base is already in the
-local registry, because recompiling it takes hours.
+local registry **for the same platform set** (a base that was built for
+other platforms does not count), because recompiling it takes hours.
+
+The build targets start the local registry themselves -- it is a
+prerequisite, not a step you have to remember.
 
 `make smoke` builds the fake source tree in `.smoke/` instead of the real
 one: no nginx compilation and no Go build, just the image plumbing (the

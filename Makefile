@@ -71,9 +71,21 @@ qemu:
 registry:
 	@if docker ps -q -f name=^/build-ingress-nginx-registry$$ | grep -q .; then \
 	  echo "==> local registry already running"; \
+	elif docker ps -aq -f name=^/build-ingress-nginx-registry$$ | grep -q .; then \
+	  echo "==> starting the local registry"; \
+	  docker start build-ingress-nginx-registry >/dev/null; \
 	else \
 	  docker run -d --restart=always --name build-ingress-nginx-registry \
 	    -p 127.0.0.1:5000:5000 registry:2; \
+	fi; \
+	up=0; \
+	for i in $$(seq 1 30); do \
+	  if curl -fsS "http://$(LOCAL_REGISTRY)/v2/" >/dev/null 2>&1; then up=1; break; fi; \
+	  sleep 1; \
+	done; \
+	if [ "$$up" != "1" ]; then \
+	  echo "==> the local registry did not come up" >&2; \
+	  exit 1; \
 	fi
 
 # The builder shares the host network so that it can reach the local registry
@@ -89,14 +101,13 @@ builder:
 
 # Layer 1: the nginx base. This is the slow one -- it compiles nginx 1.27.1
 # plus ~20 modules and ModSecurity/CRS, then applies the CVE patch stack.
-# Skipped when the base is already in the local registry: the controller
-# image is built FROM it, and recompiling it takes hours. The check is on
-# the tag alone, so changing the platforms means removing the base from
-# the registry (or building it under another tag) to get a fresh one.
+# Skipped when the base is already in the local registry *for the same
+# platforms*: the controller image is built FROM it, and recompiling it
+# takes hours. A base that was built for other platforms does not count.
 .PHONY: base
-base: clone builder
-	@if docker buildx imagetools inspect --builder $(BUILDER) \
-	     "$(LOCAL_REGISTRY)/nginx:$(NGINX_BASE_TAG)" >/dev/null 2>&1; then \
+base: registry clone builder
+	@if BUILDER=$(BUILDER) scripts/base-present.sh \
+	     "$(LOCAL_REGISTRY)/nginx:$(NGINX_BASE_TAG)" "$(PLATFORMS)"; then \
 	  echo "==> $(LOCAL_REGISTRY)/nginx:$(NGINX_BASE_TAG) is already there"; \
 	else \
 	  ./buildx.sh --target base --source-dir "$(UPSTREAM_DIR)" \
@@ -117,7 +128,7 @@ bin: clone
 # is a prerequisite, not just a convention: without it the build fails at
 # "FROM localhost:5000/nginx:<tag>".
 .PHONY: controller
-controller: builder bin base
+controller: registry builder bin base
 	./buildx.sh --target controller --source-dir "$(UPSTREAM_DIR)" \
 	  --platforms "$(PLATFORMS)" --version "$(CONTROLLER_VERSION)" \
 	  --base-tag "$(NGINX_BASE_TAG)" --builder "$(BUILDER)" \
@@ -125,7 +136,7 @@ controller: builder bin base
 	  --build-id "$$(git -C $(UPSTREAM_DIR) rev-parse HEAD)"
 
 .PHONY: chroot
-chroot: builder bin base
+chroot: registry builder bin base
 	./buildx.sh --target chroot --source-dir "$(UPSTREAM_DIR)" \
 	  --platforms "$(PLATFORMS)" --version "$(CONTROLLER_VERSION)" \
 	  --base-tag "$(NGINX_BASE_TAG)" --builder "$(BUILDER)" \
@@ -133,7 +144,7 @@ chroot: builder bin base
 	  --build-id "$$(git -C $(UPSTREAM_DIR) rev-parse HEAD)"
 
 .PHONY: verify
-verify:
+verify: registry
 	BUILDER=$(BUILDER) scripts/verify-image.sh $(CONTROLLER_IMAGE):$(CONTROLLER_VERSION) $(PLATFORMS)
 
 # A quick end-to-end check of the plumbing against a fake source tree: no
@@ -143,7 +154,7 @@ verify:
 SMOKE_DIR ?= .smoke/fake-upstream
 
 .PHONY: smoke
-smoke: builder
+smoke: registry builder
 	./buildx.sh --target base --source-dir "$(SMOKE_DIR)" \
 	  --platforms "$(PLATFORMS)" --base-tag smoke --builder "$(BUILDER)"
 	./buildx.sh --target controller --source-dir "$(SMOKE_DIR)" \
@@ -160,7 +171,7 @@ smoke: builder
 # because the credentials are read from the docker config -- and because a
 # session would not survive the hours the nginx base takes to compile.
 .PHONY: publish
-publish: builder
+publish: registry builder
 	BUILDER=$(BUILDER) scripts/publish.sh "$(CONTROLLER_VERSION)" "$(PUBLISH_NAMESPACE)" "$(PUBLISH_TAG)"
 
 .PHONY: clean
