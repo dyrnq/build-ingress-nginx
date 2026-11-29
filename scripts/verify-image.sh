@@ -13,10 +13,19 @@ set -euo pipefail
 IMAGE="${1:?usage: verify-image.sh <image-ref> [platform,...]}"
 PLATFORMS="${2:-linux/amd64,linux/arm/v7,linux/arm64}"
 
+# The builder to go through. The local registry speaks plain http, and it
+# is the builder that is configured for that (buildkitd.toml) -- so the
+# fallback build below has to use it, not whatever happens to be the
+# current builder.
+builder_args=()
+if [ -n "${BUILDER:-}" ]; then
+  builder_args=(--builder "${BUILDER}")
+fi
+
 echo "==> ${IMAGE}"
 echo
 
-raw="$(docker buildx imagetools inspect --raw "${IMAGE}")"
+raw="$(docker buildx imagetools inspect "${builder_args[@]+"${builder_args[@]}"}" --raw "${IMAGE}")"
 
 echo "--- manifest list ---"
 echo "${raw}" |
@@ -64,7 +73,7 @@ nginx_version() {
   if [ -z "${out}" ]; then
     tmp="$(mktemp -d)"
     printf 'FROM %s\nRUN nginx -V 2>&1 | head -3\n' "${IMAGE}" > "${tmp}/Dockerfile"
-    out="$(docker buildx build --platform linux/amd64 \
+    out="$(docker buildx build "${builder_args[@]+"${builder_args[@]}"}" --platform linux/amd64 \
              --file "${tmp}/Dockerfile" "${tmp}" 2>&1 \
            | grep -i 'nginx version:' | head -3 || true)"
   fi
@@ -75,7 +84,7 @@ nginx_version || echo "    (could not run the image to read the nginx version)"
 
 echo
 echo "--- labels ---"
-docker buildx imagetools inspect --format '{{json .Image}}' "${IMAGE}" 2>/dev/null |
+docker buildx imagetools inspect "${builder_args[@]+"${builder_args[@]}"}" --format '{{json .Image}}' "${IMAGE}" 2>/dev/null |
   jq -r '(.config.Labels // {}) | to_entries[] | "    \(.key) = \(.value)"' |
   sort || echo "    (labels unavailable)"
 

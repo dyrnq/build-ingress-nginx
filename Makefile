@@ -13,6 +13,7 @@
 #   controller build the controller image
 #   chroot     build the controller-chroot image
 #   verify     check the built image
+#   smoke      run the plumbing against a fake source tree
 #   publish    push the built images to Docker Hub
 #   clean      remove the source checkout and local caches
 
@@ -47,6 +48,7 @@ help:
 	@echo "  controller build the controller image"
 	@echo "  chroot     build the controller-chroot image"
 	@echo "  verify     check the built image"
+	@echo "  smoke      run the plumbing against a fake source tree"
 	@echo "  publish    push the built images to $(PUBLISH_NAMESPACE)"
 	@echo "  clean      remove the source checkout and local caches"
 
@@ -87,11 +89,20 @@ builder:
 
 # Layer 1: the nginx base. This is the slow one -- it compiles nginx 1.27.1
 # plus ~20 modules and ModSecurity/CRS, then applies the CVE patch stack.
+# Skipped when the base is already in the local registry: the controller
+# image is built FROM it, and recompiling it takes hours. The check is on
+# the tag alone, so changing the platforms means removing the base from
+# the registry (or building it under another tag) to get a fresh one.
 .PHONY: base
 base: clone builder
-	./buildx.sh --target base --source-dir "$(UPSTREAM_DIR)" \
-	  --platforms "$(PLATFORMS)" --base-tag "$(NGINX_BASE_TAG)" \
-	  --builder "$(BUILDER)"
+	@if docker buildx imagetools inspect --builder $(BUILDER) \
+	     "$(LOCAL_REGISTRY)/nginx:$(NGINX_BASE_TAG)" >/dev/null 2>&1; then \
+	  echo "==> $(LOCAL_REGISTRY)/nginx:$(NGINX_BASE_TAG) is already there"; \
+	else \
+	  ./buildx.sh --target base --source-dir "$(UPSTREAM_DIR)" \
+	    --platforms "$(PLATFORMS)" --base-tag "$(NGINX_BASE_TAG)" \
+	    --builder "$(BUILDER)"; \
+	fi
 
 # Layer 2: cross-compile the controller binaries into rootfs/bin/<arch>/.
 .PHONY: bin
@@ -102,9 +113,11 @@ bin: clone
 	GO_IMAGE=$(GO_IMAGE) \
 	scripts/build-controller-bin.sh $(UPSTREAM_DIR) $(PLATFORMS)
 
-# Layer 3: the controller image, on top of the base we just built.
+# Layer 3: the controller image, on top of the base we just built. The base
+# is a prerequisite, not just a convention: without it the build fails at
+# "FROM localhost:5000/nginx:<tag>".
 .PHONY: controller
-controller: bin builder
+controller: builder bin base
 	./buildx.sh --target controller --source-dir "$(UPSTREAM_DIR)" \
 	  --platforms "$(PLATFORMS)" --version "$(CONTROLLER_VERSION)" \
 	  --base-tag "$(NGINX_BASE_TAG)" --builder "$(BUILDER)" \
@@ -112,7 +125,7 @@ controller: bin builder
 	  --build-id "$$(git -C $(UPSTREAM_DIR) rev-parse HEAD)"
 
 .PHONY: chroot
-chroot: bin builder
+chroot: builder bin base
 	./buildx.sh --target chroot --source-dir "$(UPSTREAM_DIR)" \
 	  --platforms "$(PLATFORMS)" --version "$(CONTROLLER_VERSION)" \
 	  --base-tag "$(NGINX_BASE_TAG)" --builder "$(BUILDER)" \
@@ -121,7 +134,26 @@ chroot: bin builder
 
 .PHONY: verify
 verify:
-	scripts/verify-image.sh $(CONTROLLER_IMAGE):$(CONTROLLER_VERSION) $(PLATFORMS)
+	BUILDER=$(BUILDER) scripts/verify-image.sh $(CONTROLLER_IMAGE):$(CONTROLLER_VERSION) $(PLATFORMS)
+
+# A quick end-to-end check of the plumbing against a fake source tree: no
+# nginx compilation, no Go build, just the image plumbing (multi-arch
+# builds, the local registry, the manifest list). The fake tree lives in
+# .smoke/ -- it is not tracked, so it only exists on this machine.
+SMOKE_DIR ?= .smoke/fake-upstream
+
+.PHONY: smoke
+smoke: builder
+	./buildx.sh --target base --source-dir "$(SMOKE_DIR)" \
+	  --platforms "$(PLATFORMS)" --base-tag smoke --builder "$(BUILDER)"
+	./buildx.sh --target controller --source-dir "$(SMOKE_DIR)" \
+	  --platforms "$(PLATFORMS)" --version smoke --base-tag smoke \
+	  --builder "$(BUILDER)"
+	./buildx.sh --target chroot --source-dir "$(SMOKE_DIR)" \
+	  --platforms "$(PLATFORMS)" --version smoke --base-tag smoke \
+	  --builder "$(BUILDER)"
+	BUILDER=$(BUILDER) scripts/verify-image.sh \
+	  $(CONTROLLER_IMAGE):smoke $(PLATFORMS)
 
 # Push the built images to Docker Hub. Nothing is rebuilt: the images are
 # copied out of the local registry. `docker login` has to have run before,

@@ -209,10 +209,21 @@ make base             # compile the nginx base (slow)
 make bin              # cross-compile the controller binaries
 make controller       # build the controller image
 make verify           # check the manifest list and the bundled nginx
+make smoke            # run the whole plumbing against a fake source tree
+make publish          # copy the built images to Docker Hub
 ```
 
 The architectures are `linux/amd64`, `linux/arm/v7` and `linux/arm64` -- the
 same three that upstream's `v1.15.1` ships.
+
+`make controller` and `make chroot` depend on `make base`, so the base is
+never missing -- and `make base` is skipped when the base is already in the
+local registry, because recompiling it takes hours.
+
+`make smoke` builds the fake source tree in `.smoke/` instead of the real
+one: no nginx compilation and no Go build, just the image plumbing (the
+multi-architecture builds, the local registry, the manifest list). It needs
+the fake tree to exist; it is not tracked by git.
 
 ---
 
