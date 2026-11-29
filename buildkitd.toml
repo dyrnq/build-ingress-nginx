@@ -1,0 +1,10 @@
+# Buildkit configuration for the local buildx builder.
+#
+# The builder shares the host network (network=host), so it reaches the
+# throwaway registry that the workflow / `make registry` starts on
+# localhost:5000. That registry speaks plain HTTP, so it has to be declared
+# as an insecure registry -- buildkit would otherwise try HTTPS and fail.
+
+[registry."localhost:5000"]
+  http = true
+  insecure = true

@@ -1,0 +1,32 @@
+# Approved build sources.
+#
+# The build compiles and runs code from the upstream tree, so the source is
+# pinned. A build only starts when the requested repository/tag pair is listed
+# here and the checkout resolves to exactly the recorded commit. A tag that is
+# not listed, or a tag that has been moved since it was recorded, fails the
+# build instead of silently compiling something else.
+#
+# Format: <repository> <tag> <commit>
+#
+# Recorded from the GitHub API on 2026-11-29.
+#
+# Note that the upstream tag is "controller-<version>" while the image tag is
+# "<version>": controller-v1.15.16 -> v1.15.16.
+
+chainguard-forks/ingress-nginx controller-v1.15.16 29e7c87140a9d88ffd3cf26ff07852bb81dc0a4a
+chainguard-forks/ingress-nginx controller-v1.15.15 1045ec1be710a1fad0a7f9d72c6275a06f8b0388
+chainguard-forks/ingress-nginx controller-v1.15.14 4044746332b4d38c5944745bb439f3bf75379cca
+chainguard-forks/ingress-nginx controller-v1.15.13 db1aad31bb72bb1683c40576c13c740881da68c4
+chainguard-forks/ingress-nginx controller-v1.15.12 6ba1e706ebf765d778c485c05b2251b1739ccdb3
+chainguard-forks/ingress-nginx controller-v1.15.11 c067d44f3bb5bb682950990be75bcd089bebc85f
+chainguard-forks/ingress-nginx controller-v1.15.10 5a85da174c066f62bbce8315fb1c4f2e71446683
+chainguard-forks/ingress-nginx controller-v1.15.9 00aadc7aaa9b071a063a8bcc619b1ecd72485aa4
+chainguard-forks/ingress-nginx controller-v1.15.8 7c567745babc31145f3327a810bb5c4ea19028ee
+chainguard-forks/ingress-nginx controller-v1.15.7 235f9fe535f8df906286c6ef05293e10ebc3e562
+chainguard-forks/ingress-nginx controller-v1.15.6 cf47e43141597ddf9439fb8f406afbe275040da9
+chainguard-forks/ingress-nginx controller-v1.15.5 422f8109fe2b95bb5a3929e4fae5bda6722946db
+chainguard-forks/ingress-nginx controller-v1.15.4 473f1ea78a8fad1b13a54ccde2883b7882ef6e13
+chainguard-forks/ingress-nginx controller-v1.15.3 a977b49956c00152960fa4966c24b56cffc39d95
+chainguard-forks/ingress-nginx controller-v1.15.2 8c5df2a4a76712fcab0f2d877e388f7491454721
+chainguard-forks/ingress-nginx controller-v1.15.1 0a5901f3c64f11e92e487799b8da3f00cca37515
+chainguard-forks/ingress-nginx controller-v1.15.0 e3b7b0ec0f0ba7f1609e9f374a6bf68ae7bd27bb

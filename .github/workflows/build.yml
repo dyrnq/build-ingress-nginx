@@ -1,0 +1,189 @@
+name: build
+
+# Build-only pipeline. Nothing is pushed to a public registry: the images
+# land in a throwaway registry container that starts and stops with the job.
+# The controller image is self-contained, so the nginx base never needs to be
+# published on its own.
+#
+# The source tree is pinned: only a repository/tag pair recorded in
+# upstream.lock is accepted, and only when the checkout resolves to exactly
+# the recorded commit (see scripts/check-source.sh).
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_repo:
+        description: 'Repository to build the source tree from'
+        required: true
+        default: 'chainguard-forks/ingress-nginx'
+      upstream_tag:
+        description: 'Tag of the source tree to build'
+        required: true
+        default: 'controller-v1.15.16'
+      image_tag:
+        description: 'Tag of the built image (default: the upstream tag without the controller- prefix)'
+        required: false
+        default: ''
+      nginx_base_tag:
+        description: 'Tag for the rebuilt nginx base image (default: read from the upstream tree)'
+        required: false
+        default: ''
+      platforms:
+        description: 'Comma separated target platforms'
+        required: true
+        default: 'linux/amd64,linux/arm/v7,linux/arm64'
+      build_chroot:
+        description: 'Also build the chroot variant'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  LOCAL_REGISTRY: localhost:5000
+  UPSTREAM_DIR: upstream
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      # The builder shares the host network, so that "localhost:5000" inside
+      # the builder is the host's port 5000, where the throwaway registry
+      # listens. That registry speaks plain HTTP, hence buildkitd.toml.
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: |
+            network=host
+          buildkitd-config: ${{ github.workspace }}/buildkitd.toml
+
+      - name: Start the local registry
+        run: |
+          docker run -d --name local-registry -p 5000:5000 registry:2
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://${LOCAL_REGISTRY}/v2/" >/dev/null 2>&1; then
+              echo "==> local registry is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "==> local registry did not come up" >&2
+          exit 1
+
+      - name: Checkout the source tree
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.upstream_repo }}
+          ref: ${{ inputs.upstream_tag }}
+          path: ${{ env.UPSTREAM_DIR }}
+
+      - name: Check the source tree against upstream.lock
+        env:
+          UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          BASE_TAG: ${{ inputs.nginx_base_tag }}
+        run: |
+          scripts/check-source.sh "${UPSTREAM_REPO}" "${UPSTREAM_TAG}" "${UPSTREAM_DIR}"
+          # The base's content comes from the upstream tree, so its tag
+          # follows images/nginx/TAG unless it is overridden.
+          base_tag="${BASE_TAG:-$(cat "${UPSTREAM_DIR}/images/nginx/TAG")}"
+          echo "nginx_base_tag=${base_tag}" >> "$GITHUB_ENV"
+          echo "image_tag=${IMAGE_TAG:-${UPSTREAM_TAG#controller-}}" >> "$GITHUB_ENV"
+          echo "==> image tag: ${IMAGE_TAG:-${UPSTREAM_TAG#controller-}}"
+          echo "==> nginx base tag: ${base_tag}"
+
+      # Layer 1: the nginx base. It has to be compiled, not pulled: the CVE
+      # patches under images/nginx/rootfs/patches/ are applied while nginx
+      # 1.27.1 is built, so no prebuilt base carries them.
+      - name: Build the nginx base image
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+          BASE_TAG: ${{ env.nginx_base_tag }}
+        run: |
+          args=(--target base --source-dir "${UPSTREAM_DIR}"
+                --platforms "${PLATFORMS}" --base-tag "${BASE_TAG}")
+          if [ -n "${ACTIONS_CACHE_URL:-}" ] && [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
+            args+=(--cache-from "type=gha,scope=nginx-base"
+                   --cache-to "type=gha,mode=max,scope=nginx-base")
+          fi
+          ./buildx.sh "${args[@]}"
+
+      # Layer 2: the controller binaries, one directory per architecture.
+      - name: Cross-compile the controller binaries
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+          RELEASE: ${{ env.image_tag }}
+          UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+        run: |
+          export COMMIT_SHA="$(git -C "${UPSTREAM_DIR}" rev-parse HEAD)"
+          export REPO_INFO="https://github.com/${UPSTREAM_REPO}"
+          scripts/build-controller-bin.sh "${UPSTREAM_DIR}" "${PLATFORMS}"
+
+      # Layer 3: the controller image on top of the base.
+      - name: Build the controller image
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+          VERSION: ${{ env.image_tag }}
+          BASE_TAG: ${{ env.nginx_base_tag }}
+        run: |
+          export COMMIT_SHA="$(git -C "${UPSTREAM_DIR}" rev-parse HEAD)"
+          args=(--target controller --source-dir "${UPSTREAM_DIR}"
+                --platforms "${PLATFORMS}" --version "${VERSION}"
+                --base-tag "${BASE_TAG}"
+                --commit-sha "${COMMIT_SHA}" --build-id "${COMMIT_SHA}")
+          if [ -n "${ACTIONS_CACHE_URL:-}" ] && [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
+            args+=(--cache-from "type=gha,scope=controller"
+                   --cache-to "type=gha,mode=max,scope=controller")
+          fi
+          ./buildx.sh "${args[@]}"
+
+      - name: Build the controller-chroot image
+        if: ${{ inputs.build_chroot }}
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+          VERSION: ${{ env.image_tag }}
+          BASE_TAG: ${{ env.nginx_base_tag }}
+        run: |
+          export COMMIT_SHA="$(git -C "${UPSTREAM_DIR}" rev-parse HEAD)"
+          args=(--target chroot --source-dir "${UPSTREAM_DIR}"
+                --platforms "${PLATFORMS}" --version "${VERSION}"
+                --base-tag "${BASE_TAG}"
+                --commit-sha "${COMMIT_SHA}" --build-id "${COMMIT_SHA}")
+          if [ -n "${ACTIONS_CACHE_URL:-}" ] && [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
+            args+=(--cache-from "type=gha,scope=chroot"
+                   --cache-to "type=gha,mode=max,scope=chroot")
+          fi
+          ./buildx.sh "${args[@]}"
+
+      - name: Verify the built image
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+          VERSION: ${{ env.image_tag }}
+        run: |
+          scripts/verify-image.sh \
+            "${LOCAL_REGISTRY}/ingress-nginx-controller:${VERSION}" "${PLATFORMS}"
+
+      - name: Save the manifest list
+        env:
+          VERSION: ${{ env.image_tag }}
+        run: |
+          mkdir -p artifacts
+          docker buildx imagetools inspect --raw \
+            "${LOCAL_REGISTRY}/ingress-nginx-controller:${VERSION}" \
+            > "artifacts/manifest-${VERSION}.json"
+
+      - name: Upload the manifest list
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifest-${{ inputs.upstream_tag }}
+          path: artifacts/

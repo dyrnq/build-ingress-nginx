@@ -1,0 +1,11 @@
+# Local build caches
+.cache/
+upstream/
+.smoke/
+*.tar
+*.tar.gz
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
