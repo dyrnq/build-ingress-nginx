@@ -35,10 +35,14 @@ RELEASE="${RELEASE:?RELEASE is required, e.g. v1.15.16}"
 COMMIT_SHA="${COMMIT_SHA:?COMMIT_SHA is required}"
 REPO_INFO="${REPO_INFO:-https://github.com/chainguard-forks/ingress-nginx}"
 
+# The paths handed to "docker run -v" have to be absolute. Docker parses a
+# relative path as a volume *name*, and "upstream/.cache/gomod" is not a
+# valid one ("includes invalid characters for a local volume name"), so the
+# repo dir is resolved first and the cache dir is derived from it.
+REPO_DIR="$(cd "${REPO_DIR}" && pwd)"
 CACHE_DIR="${CACHE_DIR:-${REPO_DIR}/.cache}"
 mkdir -p "${CACHE_DIR}/gomod" "${CACHE_DIR}/gobuild"
-
-REPO_DIR="$(cd "${REPO_DIR}" && pwd)"
+CACHE_DIR="$(cd "${CACHE_DIR}" && pwd)"
 
 echo "==> repo:       ${REPO_DIR}"
 echo "==> go image:   ${GO_IMAGE}"
