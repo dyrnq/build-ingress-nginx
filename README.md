@@ -264,12 +264,18 @@ not need to change -- new artefacts simply appear in the same repository.
    injected per platform by buildx, so the binaries for **all** target
    architectures have to exist under `rootfs/bin/` at once. That is what
    makes a single multi-architecture build work.
-5. **Do not put `--platform` on the Go build container** -- `CGO_ENABLED=0`
+5. **`linux/arm/v7` is `GOARCH=arm` plus `GOARM=7`** -- the variant is not
+   part of `GOARCH` (`go build` rejects `arm/v7` with "unsupported
+   GOOS/GOARCH pair"), and `TARGETARCH` for that platform is `arm`, so the
+   arm binaries belong in `rootfs/bin/arm`, not in `rootfs/bin/arm/v7`.
+   Upstream does the same: its Makefile builds with `ARCH=arm` and publishes
+   `linux/arm`, which normalises to `linux/arm/v7`.
+6. **Do not put `--platform` on the Go build container** -- `CGO_ENABLED=0`
    plus `GOARCH` cross-compiles natively; adding it would mean running an
    arm64 container under QEMU, which is much slower.
-6. **The repository has no vendor directory** -- the Go build needs network
+7. **The repository has no vendor directory** -- the Go build needs network
    access to fetch modules.
-7. **The base images were checked**: the manifest-list digest of
+8. **The base images were checked**: the manifest-list digest of
    `alpine:3.23.3` is identical to the `sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659`
    that upstream's Dockerfile pins, and `golang:1.26.2-alpine3.23` exists and
    supports amd64/arm/arm64.
