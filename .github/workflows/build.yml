@@ -81,9 +81,27 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
         with:
+          # A fixed name, so that the build steps below are sure which
+          # builder they talk to -- the one that shares the host network and
+          # knows about the plain-http local registry.
+          name: buildx-builder
           driver-opts: |
             network=host
           buildkitd-config: ${{ github.workspace }}/buildkitd.toml
+
+      # Which cache credentials the runner hands out, without showing any of
+      # their values. The build cache is addressed through them, and the
+      # answer decides whether the nginx base has to be compiled from
+      # scratch -- so it is worth having in the log.
+      - name: Report the cache credentials
+        run: |
+          for var in ACTIONS_CACHE_URL ACTIONS_RUNTIME_URL ACTIONS_RUNTIME_TOKEN; do
+            if [ -n "${!var:-}" ]; then
+              echo "${var}: set"
+            else
+              echo "${var}: empty"
+            fi
+          done
 
       - name: Start the local registry
         run: |
@@ -124,6 +142,7 @@ jobs:
           path: ${{ env.UPSTREAM_DIR }}
 
       - name: Check the source tree against upstream.lock
+        id: source
         env:
           UPSTREAM_REPO: ${{ inputs.upstream_repo }}
           UPSTREAM_TAG: ${{ inputs.upstream_tag }}
@@ -134,26 +153,37 @@ jobs:
           # The base's content comes from the upstream tree, so its tag
           # follows images/nginx/TAG unless it is overridden.
           base_tag="${BASE_TAG:-$(cat "${UPSTREAM_DIR}/images/nginx/TAG")}"
+          image_tag="${IMAGE_TAG:-${UPSTREAM_TAG#controller-}}"
+          commit_sha="$(git -C "${UPSTREAM_DIR}" rev-parse HEAD)"
           echo "nginx_base_tag=${base_tag}" >> "$GITHUB_ENV"
-          echo "image_tag=${IMAGE_TAG:-${UPSTREAM_TAG#controller-}}" >> "$GITHUB_ENV"
-          echo "==> image tag: ${IMAGE_TAG:-${UPSTREAM_TAG#controller-}}"
+          echo "image_tag=${image_tag}" >> "$GITHUB_ENV"
+          echo "image_tag=${image_tag}" >> "$GITHUB_OUTPUT"
+          echo "nginx_base_tag=${base_tag}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=${commit_sha}" >> "$GITHUB_OUTPUT"
+          echo "==> image tag: ${image_tag}"
           echo "==> nginx base tag: ${base_tag}"
+          echo "==> commit sha: ${commit_sha}"
 
       # Layer 1: the nginx base. It has to be compiled, not pulled: the CVE
       # patches under images/nginx/rootfs/patches/ are applied while nginx
       # 1.27.1 is built, so no prebuilt base carries them.
+      #
+      # The build cache is what makes this affordable: its key is the source
+      # tree of images/nginx/rootfs, so two versions that ship the same
+      # nginx tree share one base build and only the first of them pays the
+      # two hours of compilation. The action takes the cache credentials
+      # from the runner itself -- no token is written into this repository.
       - name: Build the nginx base image
-        env:
-          PLATFORMS: ${{ inputs.platforms }}
-          BASE_TAG: ${{ env.nginx_base_tag }}
-        run: |
-          args=(--target base --source-dir "${UPSTREAM_DIR}"
-                --platforms "${PLATFORMS}" --base-tag "${BASE_TAG}")
-          if [ -n "${ACTIONS_CACHE_URL:-}" ] && [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
-            args+=(--cache-from "type=gha,scope=nginx-base"
-                   --cache-to "type=gha,mode=max,scope=nginx-base")
-          fi
-          ./buildx.sh "${args[@]}"
+        uses: docker/build-push-action@v6
+        with:
+          builder: buildx-builder
+          context: ${{ env.UPSTREAM_DIR }}/images/nginx/rootfs
+          file: ${{ env.UPSTREAM_DIR }}/images/nginx/rootfs/Dockerfile
+          platforms: ${{ inputs.platforms }}
+          tags: ${{ env.LOCAL_REGISTRY }}/nginx:${{ steps.source.outputs.nginx_base_tag }}
+          push: true
+          cache-from: type=gha,scope=nginx-base
+          cache-to: type=gha,mode=max,scope=nginx-base
 
       # Layer 2: the controller binaries, one directory per architecture.
       - name: Cross-compile the controller binaries
@@ -168,39 +198,43 @@ jobs:
 
       # Layer 3: the controller image on top of the base.
       - name: Build the controller image
-        env:
-          PLATFORMS: ${{ inputs.platforms }}
-          VERSION: ${{ env.image_tag }}
-          BASE_TAG: ${{ env.nginx_base_tag }}
-        run: |
-          export COMMIT_SHA="$(git -C "${UPSTREAM_DIR}" rev-parse HEAD)"
-          args=(--target controller --source-dir "${UPSTREAM_DIR}"
-                --platforms "${PLATFORMS}" --version "${VERSION}"
-                --base-tag "${BASE_TAG}"
-                --commit-sha "${COMMIT_SHA}" --build-id "${COMMIT_SHA}")
-          if [ -n "${ACTIONS_CACHE_URL:-}" ] && [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
-            args+=(--cache-from "type=gha,scope=controller"
-                   --cache-to "type=gha,mode=max,scope=controller")
-          fi
-          ./buildx.sh "${args[@]}"
+        uses: docker/build-push-action@v6
+        with:
+          builder: buildx-builder
+          context: ${{ env.UPSTREAM_DIR }}/rootfs
+          file: ${{ env.UPSTREAM_DIR }}/rootfs/Dockerfile
+          platforms: ${{ inputs.platforms }}
+          tags: |
+            ${{ env.LOCAL_REGISTRY }}/ingress-nginx-controller:${{ steps.source.outputs.image_tag }}
+            ${{ env.LOCAL_REGISTRY }}/controller:${{ steps.source.outputs.image_tag }}
+          build-args: |
+            BASE_IMAGE=${{ env.LOCAL_REGISTRY }}/nginx:${{ steps.source.outputs.nginx_base_tag }}
+            VERSION=${{ steps.source.outputs.image_tag }}
+            COMMIT_SHA=${{ steps.source.outputs.commit_sha }}
+            BUILD_ID=${{ steps.source.outputs.commit_sha }}
+          push: true
+          cache-from: type=gha,scope=controller
+          cache-to: type=gha,mode=max,scope=controller
 
       - name: Build the controller-chroot image
         if: ${{ inputs.build_chroot }}
-        env:
-          PLATFORMS: ${{ inputs.platforms }}
-          VERSION: ${{ env.image_tag }}
-          BASE_TAG: ${{ env.nginx_base_tag }}
-        run: |
-          export COMMIT_SHA="$(git -C "${UPSTREAM_DIR}" rev-parse HEAD)"
-          args=(--target chroot --source-dir "${UPSTREAM_DIR}"
-                --platforms "${PLATFORMS}" --version "${VERSION}"
-                --base-tag "${BASE_TAG}"
-                --commit-sha "${COMMIT_SHA}" --build-id "${COMMIT_SHA}")
-          if [ -n "${ACTIONS_CACHE_URL:-}" ] && [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
-            args+=(--cache-from "type=gha,scope=chroot"
-                   --cache-to "type=gha,mode=max,scope=chroot")
-          fi
-          ./buildx.sh "${args[@]}"
+        uses: docker/build-push-action@v6
+        with:
+          builder: buildx-builder
+          context: ${{ env.UPSTREAM_DIR }}/rootfs
+          file: ${{ env.UPSTREAM_DIR }}/rootfs/Dockerfile-chroot
+          platforms: ${{ inputs.platforms }}
+          tags: |
+            ${{ env.LOCAL_REGISTRY }}/ingress-nginx-controller-chroot:${{ steps.source.outputs.image_tag }}
+            ${{ env.LOCAL_REGISTRY }}/controller-chroot:${{ steps.source.outputs.image_tag }}
+          build-args: |
+            BASE_IMAGE=${{ env.LOCAL_REGISTRY }}/nginx:${{ steps.source.outputs.nginx_base_tag }}
+            VERSION=${{ steps.source.outputs.image_tag }}
+            COMMIT_SHA=${{ steps.source.outputs.commit_sha }}
+            BUILD_ID=${{ steps.source.outputs.commit_sha }}
+          push: true
+          cache-from: type=gha,scope=chroot
+          cache-to: type=gha,mode=max,scope=chroot
 
       - name: Verify the built image
         env:
