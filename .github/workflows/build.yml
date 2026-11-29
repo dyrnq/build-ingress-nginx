@@ -1,5 +1,10 @@
 name: build
 
+# The title of each run, so that the run list says which version is being
+# built instead of just "build". "inputs" is available here for
+# workflow_dispatch.
+run-name: "build ${{ inputs.upstream_tag }}"
+
 # The pipeline builds the images into a throwaway registry container that
 # starts and stops with the job. Nothing leaves the runner unless the
 # dispatch asks for it: with publish=true the built images are copied to

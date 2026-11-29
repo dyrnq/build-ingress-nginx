@@ -199,6 +199,10 @@ The workflow is `workflow_dispatch`-triggered. Inputs:
 The secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` are only needed when
 `publish` is `true`.
 
+Each run is titled after the version it builds -- `build controller-v1.15.16`
+-- so the run list shows which version is in flight instead of just "build".
+That is the workflow's `run-name`, which can use the dispatch inputs.
+
 ### 4.2 Locally
 
 ```bash
