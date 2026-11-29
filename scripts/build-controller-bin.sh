@@ -14,6 +14,10 @@
 #   <repo-dir>/rootfs/bin/<arch>/dbg
 #   <repo-dir>/rootfs/bin/<arch>/wait-shutdown
 #
+# <arch> is the architecture without the variant, i.e. the value buildx
+# injects as TARGETARCH: linux/arm/v7 goes to rootfs/bin/arm, not to
+# rootfs/bin/arm/v7.
+#
 # Usage: build-controller-bin.sh <repo-dir> <platform[,platform...]>
 #   e.g. build-controller-bin.sh upstream linux/amd64,linux/arm64
 
@@ -47,10 +51,40 @@ IFS=',' read -ra PLATFORM_LIST <<<"${PLATFORMS}"
 for platform in "${PLATFORM_LIST[@]}"; do
   platform="$(echo "${platform}" | tr -d '[:space:]')"
   [ -n "${platform}" ] || continue
-  arch="${platform#linux/}"
+
+  # Split the platform into os / arch / variant. GOARCH is the architecture
+  # alone: linux/arm/v7 is GOARCH=arm plus GOARM=7. Passing "arm/v7" to
+  # GOARCH makes `go build` fail with "unsupported GOOS/GOARCH pair".
+  os="${platform%%/*}"
+  rest="${platform#*/}"
+  arch="${rest%%/*}"
+  variant=""
+  case "${rest}" in
+    */*) variant="${rest#*/}" ;;
+  esac
+
+  # The output directory is rootfs/bin/${TARGETARCH}, and buildx injects
+  # TARGETARCH=arm for linux/arm/v7 -- so the arm binaries go to bin/arm.
+  goarch="${arch}"
+
+  # GOARM only exists for GOARCH=arm, and `go` rejects an empty value, so it
+  # is only passed for the arm targets. The default is 7, which is what
+  # linux/arm/v7 means.
+  goarm_args=()
+  goarm_display=""
+  if [ "${goarch}" = "arm" ]; then
+    goarm="${variant#v}"
+    [ -n "${goarm}" ] || goarm="7"
+    goarm_args=(-e "GOARM=${goarm}")
+    goarm_display=" GOARM=${goarm}"
+  fi
 
   echo
-  echo "==> building controller binaries for ${platform} (GOARCH=${arch})"
+  echo "==> building controller binaries for ${platform} (GOOS=${os} GOARCH=${goarch}${goarm_display})"
+
+  # A fresh checkout has no rootfs/bin at all (upstream's rootfs/.gitignore
+  # excludes it), so the output directory is created here.
+  mkdir -p "${REPO_DIR}/rootfs/bin/${goarch}"
 
   # NOTE: deliberately no `--platform` on the container. The golang image runs
   # natively on the runner and GOARCH drives the output, so cross-compiling to
@@ -61,8 +95,9 @@ for platform in "${PLATFORM_LIST[@]}"; do
     -v "${CACHE_DIR}/gobuild:/root/.cache/go-build" \
     -w /src \
     -e CGO_ENABLED=0 \
-    -e GOOS=linux \
-    -e GOARCH="${arch}" \
+    -e GOOS="${os}" \
+    -e GOARCH="${goarch}" \
+    ${goarm_args[@]+"${goarm_args[@]}"} \
     -e PKG="${PKG}" \
     -e RELEASE="${RELEASE}" \
     -e COMMIT_SHA="${COMMIT_SHA}" \
@@ -86,7 +121,7 @@ for platform in "${PLATFORM_LIST[@]}"; do
     '
 
   echo "==> built:"
-  ls -l "${REPO_DIR}/rootfs/bin/${arch}/"
+  ls -l "${REPO_DIR}/rootfs/bin/${goarch}/"
 done
 
 echo
