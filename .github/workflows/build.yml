@@ -1,8 +1,10 @@
 name: build
 
-# Build-only pipeline. Nothing is pushed to a public registry: the images
-# land in a throwaway registry container that starts and stops with the job.
-# The controller image is self-contained, so the nginx base never needs to be
+# The pipeline builds the images into a throwaway registry container that
+# starts and stops with the job. Nothing leaves the runner unless the
+# dispatch asks for it: with publish=true the built images are copied to
+# Docker Hub at the very end of the run (see scripts/publish.sh). The
+# controller image is self-contained, so the nginx base never needs to be
 # published on its own.
 #
 # The source tree is pinned: only a repository/tag pair recorded in
@@ -36,6 +38,18 @@ on:
         description: 'Also build the chroot variant'
         type: boolean
         default: true
+      publish:
+        description: 'Also push the controller images to Docker Hub'
+        type: boolean
+        default: false
+      publish_namespace:
+        description: 'Docker Hub namespace to publish into'
+        required: false
+        default: 'dyrnq'
+      publish_tag:
+        description: 'Tag to publish under (default: the image tag)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -205,3 +219,26 @@ jobs:
         with:
           name: manifest-${{ inputs.upstream_tag }}
           path: artifacts/
+
+      # The only step that talks to a public registry. It runs after the
+      # build, so the Docker Hub session is still fresh: a session does not
+      # survive the hours the nginx base takes to compile under QEMU.
+      - name: Log in to Docker Hub
+        if: ${{ inputs.publish }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # Publishes to docker.io/dyrnq/ingress-nginx-controller,
+      # docker.io/dyrnq/controller and, when it was built, the two chroot
+      # repositories. The nginx base is not published: the controller image
+      # contains it.
+      - name: Push the images to Docker Hub
+        if: ${{ inputs.publish }}
+        env:
+          IMAGE_TAG: ${{ env.image_tag }}
+          PUBLISH_NAMESPACE: ${{ inputs.publish_namespace }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+        run: |
+          scripts/publish.sh "${IMAGE_TAG}" "${PUBLISH_NAMESPACE}" "${PUBLISH_TAG}"

@@ -8,8 +8,9 @@ The point is to get the **NGINX2Root security fixes**. The upstream fork
 publishes source tags and Helm charts, never container images, so those fixes
 are not obtainable from any public registry today.
 
-**Status: build only.** The pipeline compiles and verifies the images; it does
-not publish anything. See [Publishing](#publishing-not-implemented-yet).
+**Status: build first.** The pipeline compiles and verifies the images.
+Publishing is opt-in: the workflow only pushes when the dispatch sets
+`publish=true`. See [Publishing](#5-publishing).
 
 ---
 
@@ -120,6 +121,7 @@ controller images.
 ├── scripts/
 │   ├── check-source.sh           # verifies the checkout against upstream.lock
 │   ├── build-controller-bin.sh   # Layer 2: cross-compiles the controller binaries
+│   ├── publish.sh                # copies the built images to Docker Hub
 │   └── verify-image.sh           # checks the manifest list / nginx version / labels
 ├── Makefile                      # runs the same steps locally
 └── README.md
@@ -190,8 +192,12 @@ The workflow is `workflow_dispatch`-triggered. Inputs:
 | `nginx_base_tag` | *(derived)* | tag of the rebuilt nginx base; defaults to the `images/nginx/TAG` of the upstream tag |
 | `platforms` | `linux/amd64,linux/arm/v7,linux/arm64` | target architectures |
 | `build_chroot` | `true` | also build the chroot variant |
+| `publish` | `false` | also push the images to Docker Hub |
+| `publish_namespace` | `dyrnq` | Docker Hub namespace to push into |
+| `publish_tag` | *(derived)* | tag to push under; defaults to the image tag |
 
-No repository secrets are needed: nothing is published.
+The secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` are only needed when
+`publish` is `true`.
 
 ### 4.2 Locally
 
@@ -210,41 +216,67 @@ same three that upstream's `v1.15.1` ships.
 
 ---
 
-## 5. Publishing (not implemented yet)
+## 5. Publishing
 
-Publishing is deliberately left out of this repository for now. When it is
-added, the plan is the one used by `dyrnq/docker-jenkins`:
+Publishing is implemented but **off by default**: the workflow only pushes
+when it is dispatched with `publish=true`.
 
-```
-buildx.sh --output "type=image,push=false"   # build first
-docker login ...                              # then log in
-buildx.sh --output "type=image,push=true"    # then build again, now pushing
-```
+The publish step comes *after* the build, so the Docker Hub session is fresh.
+That is the reason for the `dyrnq/docker-jenkins` pattern (build without
+pushing, log in, then push): a **Docker Hub login does not survive a long
+build** -- the nginx base takes hours to compile under QEMU, and the session
+expires long before that. Here the build already happened, so the login
+happens right before the push and the session is new by construction.
 
-The reason is that a **Docker Hub login does not survive a long build**: the
-nginx base takes hours to compile under QEMU, and the session expires long
-before that. Building first and logging in afterwards means the push runs
-with a fresh session.
+`scripts/publish.sh` copies the images out of the local registry; nothing is
+rebuilt. The copy goes through the builder (`docker buildx imagetools
+create`) rather than through the docker CLI, because the local registry
+speaks plain http and it is the builder that is configured for that
+(buildkitd.toml).
 
-The targets would be:
+| Source (local registry) | Destination (Docker Hub) |
+|---|---|
+| `ingress-nginx-controller:<version>` | `dyrnq/ingress-nginx-controller:<version>` |
+| `ingress-nginx-controller:<version>` | `dyrnq/controller:<version>` |
+| `ingress-nginx-controller-chroot:<version>` | `dyrnq/ingress-nginx-controller-chroot:<version>` |
+| `ingress-nginx-controller-chroot:<version>` | `dyrnq/controller-chroot:<version>` |
 
-| Image | Primary name | Alias |
-|---|---|---|
-| controller | `dyrnq/ingress-nginx-controller:<version>` | `dyrnq/controller:<version>` |
-| controller-chroot | `dyrnq/ingress-nginx-controller-chroot:<version>` | `dyrnq/controller-chroot:<version>` |
+The tag is the image tag (`v1.15.16` by default) -- the same name upstream
+uses, so the charts only need the tag, not a new repository. `latest` is not
+published. The chroot rows only happen when the chroot variant was built.
 
 The nginx base needs **no repository of its own** -- the controller image
 contains it. Since it is never published, the plain `nginx` name in the local
 registry occupies nothing on Docker Hub. Should a base image ever need to be
 published, it should not be called `nginx`; `ingress-nginx-base-nginx`
 (mirroring the upstream `ingress-nginx/nginx` layout) would be the better
-choice.
+choice. The `smoke:alpine` canary from the connectivity check is not
+published either.
 
-`dyrnq/image_sync` already has `copy-ingress-nginx-controller.yml`, which
-copies `registry.k8s.io/ingress-nginx/controller` to
-`docker.io/dyrnq/ingress-nginx-controller`. It only copies tags that exist
-upstream (`v1.15.0`, `v1.15.1`), so it will not overwrite `v1.15.16` and does
-not need to change -- new artefacts simply appear in the same repository.
+The secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` have to exist in the
+repository; the workflow uses them for the login step and nothing else.
+
+Locally:
+
+```bash
+docker login                  # the credentials are read from the docker config
+make publish                  # PUBLISH_NAMESPACE / PUBLISH_TAG override the defaults
+DRY_RUN=true make publish     # only prints what would be published
+```
+
+### One caveat about the copy workflow
+
+`dyrnq/image_sync` has `copy-ingress-nginx-controller.yml`, which copies
+`registry.k8s.io/ingress-nginx/controller` to
+`docker.io/dyrnq/ingress-nginx-controller` -- all of its tags, on a schedule.
+Today upstream only has `v1.15.0` and `v1.15.1`, so it does not touch
+`v1.15.16`. If the upstream promote pipeline ever revives and publishes a
+`v1.15.16`, that workflow would replace the image built here with the
+upstream one. Whether that matters depends on whether upstream's own
+`v1.15.16` carries the NGINX2Root patches -- the backport lives in the
+`chainguard-forks` tree, so `kubernetes/ingress-nginx` probably does not have
+it. If that happens, publish under a different tag (for example
+`v1.15.16-ngx2root`) or take the repository out of the copy workflow.
 
 ---
 
@@ -279,3 +311,8 @@ not need to change -- new artefacts simply appear in the same repository.
    `alpine:3.23.3` is identical to the `sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659`
    that upstream's Dockerfile pins, and `golang:1.26.2-alpine3.23` exists and
    supports amd64/arm/arm64.
+9. **`docker manifest create` does not work against the local registry** -- it
+   talks HTTPS to it and fails with "no such manifest".
+   `docker buildx imagetools create` goes through the builder, which knows
+   the registry is insecure, and it keeps the platform variants
+   (`linux/arm/v7` stays `linux/arm/v7`).

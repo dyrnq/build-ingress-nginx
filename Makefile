@@ -1,9 +1,9 @@
 # Local driver for the same steps .github/workflows/build.yml runs.
 #
-# The image builds themselves live in buildx.sh. Nothing is published to a
-# public registry: the nginx base is pushed to a local registry (the workflow
-# starts a throwaway registry:2 container for that) because the controller
-# image is built FROM it, and the controller image itself is build-only.
+# The image builds themselves live in buildx.sh. The nginx base is pushed to
+# a local registry (the workflow starts a throwaway registry:2 container for
+# that) because the controller image is built FROM it. Only the "publish"
+# target talks to a public registry.
 #
 # Targets:
 #   clone      fetch the source tree to build
@@ -13,6 +13,7 @@
 #   controller build the controller image
 #   chroot     build the controller-chroot image
 #   verify     check the built image
+#   publish    push the built images to Docker Hub
 #   clean      remove the source checkout and local caches
 
 UPSTREAM_REPO      ?= chainguard-forks/ingress-nginx
@@ -21,6 +22,10 @@ CONTROLLER_VERSION ?= v1.15.16
 NGINX_BASE_TAG     ?= v2.2.26
 PLATFORMS          ?= linux/amd64,linux/arm/v7,linux/arm64
 LOCAL_REGISTRY ?= localhost:5000
+
+# Where "make publish" pushes to. PUBLISH_TAG defaults to the version.
+PUBLISH_NAMESPACE ?= dyrnq
+PUBLISH_TAG      ?=
 
 UPSTREAM_DIR ?= upstream
 BUILDER      ?= ingress-nginx
@@ -42,6 +47,7 @@ help:
 	@echo "  controller build the controller image"
 	@echo "  chroot     build the controller-chroot image"
 	@echo "  verify     check the built image"
+	@echo "  publish    push the built images to $(PUBLISH_NAMESPACE)"
 	@echo "  clean      remove the source checkout and local caches"
 
 .PHONY: clone
@@ -116,6 +122,14 @@ chroot: bin builder
 .PHONY: verify
 verify:
 	scripts/verify-image.sh $(CONTROLLER_IMAGE):$(CONTROLLER_VERSION) $(PLATFORMS)
+
+# Push the built images to Docker Hub. Nothing is rebuilt: the images are
+# copied out of the local registry. `docker login` has to have run before,
+# because the credentials are read from the docker config -- and because a
+# session would not survive the hours the nginx base takes to compile.
+.PHONY: publish
+publish: builder
+	BUILDER=$(BUILDER) scripts/publish.sh "$(CONTROLLER_VERSION)" "$(PUBLISH_NAMESPACE)" "$(PUBLISH_TAG)"
 
 .PHONY: clean
 clean:
