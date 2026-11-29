@@ -27,11 +27,13 @@ if [ -z "${raw}" ]; then
   exit 1
 fi
 
-# The attestation manifests buildx adds have the platform "unknown/unknown"
-# and do not count.
+# The attestation manifests buildx adds do not count: depending on the
+# buildx version they carry the platform "unknown/unknown" or none at all
+# (null), and neither is a platform the base was built for.
 have="$(echo "${raw}" |
-  jq -r '.manifests[]?.platform | select(.architecture != "unknown") |
-         "\(.os)/\(.architecture)\(if .variant then "/\(.variant)" else "" end)"' |
+  jq -r '.manifests[]?
+         | select(.platform != null and .platform.architecture != "unknown")
+         | "\(.platform.os)/\(.platform.architecture)\(if .platform.variant then "/\(.platform.variant)" else "" end)"' |
   sort -u)"
 
 # "linux/arm" is the same platform as "linux/arm/v7" -- the manifest always

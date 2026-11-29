@@ -29,8 +29,9 @@ raw="$(docker buildx imagetools inspect "${builder_args[@]+"${builder_args[@]}"}
 
 echo "--- manifest list ---"
 echo "${raw}" |
-  jq -r '.manifests[]?.platform | select(.architecture != "unknown") |
-         "    \(.os)/\(.architecture)\(if .variant then "/\(.variant)" else "" end)"' |
+  jq -r '.manifests[]?
+         | select(.platform != null and .platform.architecture != "unknown")
+         | "    \(.platform.os)/\(.platform.architecture)\(if .platform.variant then "/\(.platform.variant)" else "" end)"' |
   sort -u
 
 echo
