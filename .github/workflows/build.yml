@@ -26,7 +26,7 @@ on:
       upstream_tag:
         description: 'Tag of the source tree to build'
         required: true
-        default: 'controller-v1.15.16'
+        default: 'controller-v1.15.17'
       image_tag:
         description: 'Tag of the built image (default: the upstream tag without the controller- prefix)'
         required: false
@@ -168,11 +168,14 @@ jobs:
       # patches under images/nginx/rootfs/patches/ are applied while nginx
       # 1.27.1 is built, so no prebuilt base carries them.
       #
-      # The build cache is what makes this affordable: its key is the source
-      # tree of images/nginx/rootfs, so two versions that ship the same
-      # nginx tree share one base build and only the first of them pays the
-      # two hours of compilation. The action takes the cache credentials
-      # from the runner itself -- no token is written into this repository.
+      # The build cache does not make this affordable: the builder stage
+      # runs "apk update && apk upgrade", so the packages it installs differ
+      # from one build to the next and the cache key of the base never
+      # matches -- even for two versions that ship the same nginx tree.
+      # The cache is still wired up (the action takes the credentials from
+      # the runner itself -- no token is written into this repository),
+      # because the controller images below do get their early layers out
+      # of it.
       - name: Build the nginx base image
         uses: docker/build-push-action@v6
         with:
