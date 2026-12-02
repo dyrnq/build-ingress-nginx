@@ -344,11 +344,18 @@ it. If that happens, publish under a different tag (for example
    `docker buildx imagetools create` goes through the builder, which knows
    the registry is insecure, and it keeps the platform variants
    (`linux/arm/v7` stays `linux/arm/v7`).
-10. **The build cache does not shorten the base build.** The builder stage of
-    `images/nginx/rootfs/Dockerfile` runs `apk update && apk upgrade`, so the
-    packages it installs differ from one build to the next and the cache key
-    of the base never matches -- not even between two versions that ship the
-    same nginx tree (v1.15.16, v1.15.17 and v1.15.18 do). The `type=gha` cache is
-    still wired up and it does help the controller and chroot images, but the
-    base is compiled from scratch every time: 2h29m to 4h31m, almost all of
-    it the arm platforms under QEMU.
+10. **The nginx base is cached -- but only against the version built last.**
+    The base build *is* reproducible from the cache: the cache key of the
+    `RUN` step is the parent chain plus the command text, so what
+    `apk update && apk upgrade` would install today does not enter it, and a
+    build with the same `images/nginx/rootfs` tree restores the previous base
+    byte for byte. What limits that is buildkit's importer: it reads **one**
+    manifest per scope per build step, the most recently exported one. The
+    base is therefore a cache hit only when the tree being built is the tree
+    of the version that was built last -- v1.15.18 hit (3 seconds instead of
+    2h32m, every layer `CACHED`), because v1.15.17 had the same tree; and
+    v1.15.17 missed, because the second-round builds of
+    v1.15.9/11/13/15 had exported a different tree after v1.15.16 did. A
+    miss costs 2h29m to 4h31m, almost all of it the arm platforms under
+    QEMU. GitHub's 10 GB per-repository limit also evicts the older
+    entries.
