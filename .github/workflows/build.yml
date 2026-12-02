@@ -26,7 +26,7 @@ on:
       upstream_tag:
         description: 'Tag of the source tree to build'
         required: true
-        default: 'controller-v1.15.17'
+        default: 'controller-v1.15.18'
       image_tag:
         description: 'Tag of the built image (default: the upstream tag without the controller- prefix)'
         required: false

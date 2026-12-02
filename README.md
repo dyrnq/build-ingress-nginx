@@ -16,11 +16,11 @@ Publishing is opt-in: the workflow only pushes when the dispatch sets
 
 ## 1. Why rebuild at all
 
-### 1.1 Where the upstream publish chain stands (measured 2026-11-30)
+### 1.1 Where the upstream publish chain stands (measured 2026-12-02)
 
 | Location | State | How it was checked |
 |---|---|---|
-| `chainguard-forks/ingress-nginx` tags | `controller-v1.15.0` ... `controller-v1.15.17`, all 18 present | `GET /repos/chainguard-forks/ingress-nginx/git/matching-refs/tags/controller-v1.15` |
+| `chainguard-forks/ingress-nginx` tags | `controller-v1.15.0` ... `controller-v1.15.18`, all 19 present | `GET /repos/chainguard-forks/ingress-nginx/git/matching-refs/tags/controller-v1.15` |
 | GitHub Releases on that fork | only from `controller-v1.15.2` onwards; `v1.15.0`/`v1.15.1` have tags but no release | `GET /repos/chainguard-forks/ingress-nginx/releases/tags/<tag>` |
 | `registry.k8s.io/ingress-nginx/controller` | 231 tags; the 1.15.x line has **only** `v1.15.0` (2026-03-09) and `v1.15.1` (2026-03-19) | `skopeo list-tags` |
 | `registry.k8s.io/ingress-nginx/charts/ingress-nginx` | 48 tags, up to `v4.15.1` | same |
@@ -60,6 +60,7 @@ The timeline lines up one to one with the fork's tag dates:
 | 2026-05-27 | `controller-v1.15.6` | no | no |
 | 2026-11-18 | `controller-v1.15.16` | no | no |
 | 2026-11-30 | `controller-v1.15.17` | no | no |
+| 2026-12-02 | `controller-v1.15.18` | no | no |
 
 ### 1.3 The fork does not build images either
 
@@ -84,17 +85,18 @@ fix(nginx): backport the nginx 1.30.7 security fixes ("NGINX2Root" and others) o
 ```
 
 It is an ancestor of every tag this project builds. The newest one,
-`controller-v1.15.17` (`ae56050508b1b4b562025530ad61b8311acc2e5a`), is four
+`controller-v1.15.18` (`63bf40738f2b82e974ce795eee036ac95ad5c204`), is nine
 commits ahead of it and touches no file under `images/nginx/` -- only Go
-dependencies, tests and the release tooling -- so the nginx base it builds
-is the same base as v1.15.16's.
+dependencies, the CI, the controller's Lua configuration, tests and the
+release tooling -- so the nginx base it builds is the same base as
+v1.15.16's.
 
 ---
 
 ## 2. The image is two layers
 
 ```
-localhost:5000/ingress-nginx-controller:v1.15.17      <- final artefact
+localhost:5000/ingress-nginx-controller:v1.15.18      <- final artefact
   FROM localhost:5000/nginx:v2.2.26                    <- Layer 1: compiled here (slow)
        FROM alpine:3.23.3@sha256:2510918...
        images/nginx/rootfs/build.sh (631 lines): luajit2 + njs + opentelemetry-cpp
@@ -141,22 +143,22 @@ pinned. `upstream.lock` records, for every approved repository/tag pair, the
 commit it must resolve to:
 
 ```
-chainguard-forks/ingress-nginx controller-v1.15.17 ae56050508b1b4b562025530ad61b8311acc2e5a
+chainguard-forks/ingress-nginx controller-v1.15.18 63bf40738f2b82e974ce795eee036ac95ad5c204
 ```
 
 `scripts/check-source.sh` fails the build when the requested pair is not in
 the lock file, and also when the checkout does not resolve to the recorded
 commit -- a tag that was moved after it was recorded does not get built.
 
-Note that the upstream tag is `controller-v1.15.17` while the image tag is
-`v1.15.17`; the workflow derives the image tag by dropping the `controller-`
+Note that the upstream tag is `controller-v1.15.18` while the image tag is
+`v1.15.18`; the workflow derives the image tag by dropping the `controller-`
 prefix.
 
 ### How the base tag relates to the controller version
 
 It is not a matrix, and the two are not free-floating either:
 
-- The **content** of the base is fixed by the upstream tree. `controller-v1.15.17`
+- The **content** of the base is fixed by the upstream tree. `controller-v1.15.18`
   carries `images/nginx/TAG` = `v2.2.26` plus patches 35..58, so building it
   produces exactly that base, whatever it is called.
 - The `nginx_base_tag` input only decides the **name** the base gets in the
@@ -194,7 +196,7 @@ The workflow is `workflow_dispatch`-triggered. Inputs:
 | Input | Default | Meaning |
 |---|---|---|
 | `upstream_repo` | `chainguard-forks/ingress-nginx` | source repository |
-| `upstream_tag` | `controller-v1.15.17` | source tag (must be listed in `upstream.lock`) |
+| `upstream_tag` | `controller-v1.15.18` | source tag (must be listed in `upstream.lock`) |
 | `image_tag` | *(derived)* | tag of the built image; defaults to the upstream tag without `controller-` |
 | `nginx_base_tag` | *(derived)* | tag of the rebuilt nginx base; defaults to the `images/nginx/TAG` of the upstream tag |
 | `platforms` | `linux/amd64,linux/arm/v7,linux/arm64` | target architectures |
@@ -206,7 +208,7 @@ The workflow is `workflow_dispatch`-triggered. Inputs:
 The secrets `DOCKER_USERNAME` and `DOCKER_PASSWORD` are only needed when
 `publish` is `true`.
 
-Each run is titled after the version it builds -- `build controller-v1.15.17`
+Each run is titled after the version it builds -- `build controller-v1.15.18`
 -- so the run list shows which version is in flight instead of just "build".
 That is the workflow's `run-name`, which can use the dispatch inputs.
 
@@ -267,7 +269,7 @@ speaks plain http and it is the builder that is configured for that
 | `ingress-nginx-controller-chroot:<version>` | `dyrnq/ingress-nginx-controller-chroot:<version>` |
 | `ingress-nginx-controller-chroot:<version>` | `dyrnq/controller-chroot:<version>` |
 
-The tag is the image tag (`v1.15.17` by default) -- the same name upstream
+The tag is the image tag (`v1.15.18` by default) -- the same name upstream
 uses, so the charts only need the tag, not a new repository. `latest` is not
 published. The chroot rows only happen when the chroot variant was built.
 
@@ -296,19 +298,19 @@ DRY_RUN=true make publish     # only prints what would be published
 `registry.k8s.io/ingress-nginx/controller` to
 `docker.io/dyrnq/ingress-nginx-controller` -- all of its tags, on a schedule.
 Today upstream only has `v1.15.0` and `v1.15.1`, so it does not touch
-`v1.15.17`. If the upstream promote pipeline ever revives and publishes a
-`v1.15.17`, that workflow would replace the image built here with the
+`v1.15.18`. If the upstream promote pipeline ever revives and publishes a
+`v1.15.18`, that workflow would replace the image built here with the
 upstream one. Whether that matters depends on whether upstream's own
-`v1.15.17` carries the NGINX2Root patches -- the backport lives in the
+`v1.15.18` carries the NGINX2Root patches -- the backport lives in the
 `chainguard-forks` tree, so `kubernetes/ingress-nginx` probably does not have
 it. If that happens, publish under a different tag (for example
-`v1.15.17-ngx2root`) or take the repository out of the copy workflow.
+`v1.15.18-ngx2root`) or take the repository out of the copy workflow.
 
 ---
 
 ## 6. Known pitfalls (all confirmed)
 
-1. **The `TAG` file is stuck at `v1.15.5`** -- even on the `controller-v1.15.17`
+1. **The `TAG` file is stuck at `v1.15.5`** -- even on the `controller-v1.15.18`
    tag. Running upstream's `make image` as-is therefore produces the wrong
    tag. This project bypasses the Makefile and passes `--build-arg` itself.
 2. **`NGINX_BASE` points at `registry.k8s.io/ingress-nginx/nginx:v2.2.8`**, and
@@ -346,7 +348,7 @@ it. If that happens, publish under a different tag (for example
     `images/nginx/rootfs/Dockerfile` runs `apk update && apk upgrade`, so the
     packages it installs differ from one build to the next and the cache key
     of the base never matches -- not even between two versions that ship the
-    same nginx tree (v1.15.16 and v1.15.17 do). The `type=gha` cache is
+    same nginx tree (v1.15.16, v1.15.17 and v1.15.18 do). The `type=gha` cache is
     still wired up and it does help the controller and chroot images, but the
     base is compiled from scratch every time: 2h29m to 4h31m, almost all of
     it the arm platforms under QEMU.
