@@ -28,8 +28,8 @@
 # the images to Docker Hub" step succeeded -- a build that was dispatched
 # with publish=false is not a publication.
 #
-# The user approved this path on 2026-12-03: a new upstream tag is approved
-# and the built images are published unattended, to the four Docker Hub
+# The publishing path this script drives: a new upstream tag is approved and
+# the built images are published unattended, to the four Docker Hub
 # repositories under the dyrnq namespace -- ingress-nginx-controller,
 # controller, ingress-nginx-controller-chroot and controller-chroot -- under
 # the version tag only. Never "latest", never the nginx base, and never
@@ -193,19 +193,56 @@ runs_of() {
     | [.id, .status, (.conclusion // ""), .created_at] | @tsv'
 }
 
-# The versions this repository ever started to build. Their newest one is the
+# Whether a run published the images. A run that was dispatched with
+# publish=false has no such step, and that is not a publication.
+published_by_run() {
+  local run_id="$1"
+  local conclusion
+  conclusion="$(api_get "/repos/${TARGET_REPO}/actions/runs/${run_id}/jobs?per_page=100" |
+    jq -r '[.jobs[].steps[]? | select(.name == "Push the images to Docker Hub") | .conclusion] | first // "missing"')" ||
+    return 1
+  [ "${conclusion}" = "success" ]
+}
+
+# The versions this repository ever published. Their newest one is the
 # frontier: a release that comes out after it is a new version, the ones
-# before it are history.
-mapfile -t built_versions < <(
-  echo "${runs_json}" | jq -r '.workflow_runs[].name' |
-    sed -n 's/^build controller-\(v[^ ]*\)$/\1/p' | sort -V -u
-)
+# before it are history. Published, not merely attempted -- a build that
+# failed tells nothing about which versions exist, and a run that was
+# dispatched by hand with a mistyped tag must not push the frontier into
+# the future.
+declare -A RUN_PUBLISHED
+run_published() {
+  local run_id="$1"
+  case "${RUN_PUBLISHED[${run_id}]:-}" in
+    yes) return 0 ;;
+    no) return 1 ;;
+  esac
+  if published_by_run "${run_id}"; then
+    RUN_PUBLISHED["${run_id}"]="yes"
+    return 0
+  fi
+  RUN_PUBLISHED["${run_id}"]="no"
+  return 1
+}
+
+published_versions=()
+while IFS=$'\t' read -r run_id name status conclusion; do
+  [ "${status}" = "completed" ] && [ "${conclusion}" = "success" ] || continue
+  run_published "${run_id}" || continue
+  version="${name#build controller-}"
+  case "${version}" in
+    v*) published_versions+=("${version}") ;;
+  esac
+done < <(echo "${runs_json}" | jq -r '
+  .workflow_runs[]
+  | [.id, .name, .status, (.conclusion // "")] | @tsv')
 
 if [ -z "${FLOOR}" ]; then
-  if [ "${#built_versions[@]}" -gt 0 ]; then
-    FLOOR="${built_versions[-1]}"
+  if [ "${#published_versions[@]}" -gt 0 ]; then
+    FLOOR="$(printf '%s\n' "${published_versions[@]}" | sort -V | tail -1)"
   else
-    # Nothing was ever built here: the newest approved source is the frontier.
+    # Nothing was ever published here: the newest approved source is the
+    # frontier.
     FLOOR="$(printf '%s\n' "${!LOCK_SHA[@]}" | sed -n 's/^controller-\(v.*\)$/\1/p' | sort -V | tail -1)"
   fi
 fi
@@ -233,17 +270,6 @@ done
 if [ "${#older[@]}" -gt 0 ]; then
   say "    ${#older[@]} release(s) are older than ${FLOOR} and are not built again"
 fi
-
-# Whether a run published the images. A run that was dispatched with
-# publish=false has no such step, and that is not a publication.
-published_by_run() {
-  local run_id="$1"
-  local conclusion
-  conclusion="$(api_get "/repos/${TARGET_REPO}/actions/runs/${run_id}/jobs?per_page=100" |
-    jq -r '[.jobs[].steps[]? | select(.name == "Push the images to Docker Hub") | .conclusion] | first // "missing"')" ||
-    return 1
-  [ "${conclusion}" = "success" ]
-}
 
 # --- approving a source -----------------------------------------------------
 
@@ -393,7 +419,7 @@ for tag in "${tags[@]}"; do
       [ -n "${run_id:-}" ] || continue
       attempts=$((attempts + 1))
       if [ "${status}" = "completed" ] && [ "${conclusion}" = "success" ] &&
-         published_by_run "${run_id}"; then
+         run_published "${run_id}"; then
         published=1
       fi
       if [ "${status}" != "completed" ]; then
