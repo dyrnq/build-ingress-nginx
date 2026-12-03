@@ -12,6 +12,11 @@ are not obtainable from any public registry today.
 Publishing is opt-in: the workflow only pushes when the dispatch sets
 `publish=true`. See [Publishing](#5-publishing).
 
+**Status: watched.** A scheduled workflow checks the upstream releases every
+day and builds what is new, unattended -- it approves the new tag, starts the
+build and publishes the images. See
+[The daily upstream check](#43-the-daily-upstream-check).
+
 ---
 
 ## 1. Why rebuild at all
@@ -123,12 +128,15 @@ controller images.
 
 ```
 .
-├── .github/workflows/build.yml   # the pipeline
+├── .github/workflows/
+│   ├── build.yml                 # the pipeline
+│   └── check-latest.yml          # the daily upstream check
 ├── buildkitd.toml                # lets the builder pull from the local registry over http
 ├── buildx.sh                     # builds the three images
 ├── upstream.lock                 # approved source repositories/tags and their commits
 ├── scripts/
 │   ├── check-source.sh           # verifies the checkout against upstream.lock
+│   ├── check-upstream.sh         # finds new upstream releases and starts their builds
 │   ├── build-controller-bin.sh   # Layer 2: cross-compiles the controller binaries
 │   ├── publish.sh                # copies the built images to Docker Hub
 │   └── verify-image.sh           # checks the manifest list / nginx version / labels
@@ -242,12 +250,61 @@ one: no nginx compilation and no Go build, just the image plumbing (the
 multi-architecture builds, the local registry, the manifest list). It needs
 the fake tree to exist; it is not tracked by git.
 
+### 4.3 The daily upstream check
+
+`.github/workflows/check-latest.yml` runs every day at 03:23 UTC and looks
+at the GitHub releases of `chainguard-forks/ingress-nginx`. A release whose
+tag starts with `controller-` and is not a prerelease is a version that has
+to be built here, so the check starts that build -- and publishes it, without
+anybody having to notice the release.
+
+The work is done by `scripts/check-upstream.sh`:
+
+1. **Find the frontier.** Only the versions from the newest version that was
+   ever built here on are considered. A release that comes out later is a new
+   version; the older ones (`v1.15.2` ... `v1.15.7`, which were never built
+   here) are history and are not built again.
+2. **Decide what is left to do.** The build runs are the history: a version
+   counts as published when its run succeeded *and* its "Push the images to
+   Docker Hub" step succeeded. A version that has been built three times
+   without being published is given up on.
+3. **Approve the source.** The tag and the commit it resolves to are written
+   to `upstream.lock` and committed. That is what makes `check-source.sh`
+   accept the source, and a tag that is moved afterwards is refused.
+4. **Build and publish.** `build.yml` is dispatched with `publish=true`, and
+   the check waits for the run to finish.
+
+One version is built at a time, because buildkit imports one cache manifest
+per scope per build: the version built last is the one whose nginx tree the
+next version can restore instead of compiling it again (see pitfall 10).
+
+The publishing targets are fixed: the four Docker Hub repositories under
+`dyrnq`, under the version tag only -- never `latest`, never the nginx base,
+and never anything outside those four.
+
+The check can also be started by hand, which is what to do when a release
+comes out at a time when waiting for the schedule is not good enough:
+
+| Input | Default | Meaning |
+|---|---|---|
+| `publish` | `true` | publish the images while building them |
+| `dry_run` | `false` | only report what would be built |
+
+The same is possible locally, which is the way to see what the check would
+do before letting it near a release:
+
+```bash
+GH_TOKEN=... scripts/check-upstream.sh --dry-run
+```
+
 ---
 
 ## 5. Publishing
 
 Publishing is implemented but **off by default**: the workflow only pushes
-when it is dispatched with `publish=true`.
+when it is dispatched with `publish=true`. The daily upstream check is the
+one exception -- it dispatches with `publish=true`, because a version that
+is built but not published is a version nobody can use.
 
 The publish step comes *after* the build, so the Docker Hub session is fresh.
 That is the reason for the `dyrnq/docker-jenkins` pattern (build without
@@ -359,3 +416,19 @@ it. If that happens, publish under a different tag (for example
     miss costs 2h29m to 4h31m, almost all of it the arm platforms under
     QEMU. GitHub's 10 GB per-repository limit also evicts the older
     entries.
+11. **A release is not a version to build.** The upstream releases start at
+    `controller-v1.15.2` and the tags go back to `controller-v1.15.0`, while
+    this repository only ever built `v1.15.8` and newer. A check that simply
+    walked the release list would try to build all the older versions as
+    well -- `v1.15.2` ... `v1.15.7` are in `upstream.lock` (they are approved
+    sources) but were never built here. The daily check therefore starts at
+    the **frontier**, the newest version this repository ever started to
+    build, and only looks at the versions from there on.
+12. **A GITHUB_TOKEN can dispatch a workflow, but only `workflow_dispatch`
+    and `repository_dispatch`.** An event caused by the token does not
+    create a run for any other trigger, so a scheduled check cannot push to
+    the repository to trigger a build -- it has to dispatch the build
+    workflow explicitly. `gh workflow run` does that, and so does
+    `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches`,
+    which is what `scripts/check-upstream.sh` uses (it needs `actions:
+    write`; `contents: write` is needed for the lock file commit).

@@ -1,0 +1,100 @@
+name: check-latest
+
+# The title of each run, so that the run list says what the run was about
+# instead of just "check-latest".
+run-name: "check the upstream releases"
+
+# Every day, look at the releases of the upstream project and build whatever
+# came out of it. The upstream publishes source and charts, but no images, so
+# a release is only a tag until it has been built here.
+#
+# The script does the work:
+#
+#   scripts/check-upstream.sh
+#
+# It compares the controller-* releases against upstream.lock and against the
+# builds that already ran, records a new tag in upstream.lock (that is what
+# scripts/check-source.sh accepts), and dispatches build.yml for it -- with
+# publish=true, so that the images land on Docker Hub without anybody having
+# to notice the release and press a button. The publishing targets are fixed:
+# the four repositories under the dyrnq namespace, under the version tag
+# only, never "latest", and never the nginx base, which the controller image
+# contains anyway.
+#
+# One version is built at a time: buildkit imports one cache manifest per
+# scope per build, so the version built last is the one whose nginx tree the
+# next version can restore instead of compiling it again.
+#
+# The run can also be started by hand, which is what to do when the schedule
+# is too slow for a release that matters.
+
+on:
+  schedule:
+    # 03:23 UTC every day. Not on the hour: the scheduled runners are
+    # crowded then.
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the built images to Docker Hub'
+        type: boolean
+        default: true
+      dry_run:
+        description: 'Only report what would be built'
+        type: boolean
+        default: false
+
+# The lock file is written by the bot, and the build is dispatched with the
+# same token. Both need more than the default read-only permissions.
+permissions:
+  contents: write
+  actions: write
+
+# Only one check at a time: a check that is still waiting for a build must
+# not be started again on top of it. The second run waits its turn and then
+# finds that there is nothing left to do.
+concurrency:
+  group: check-latest
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GITHUB_REPOSITORY: ${{ github.repository }}
+  UPSTREAM_REPO: chainguard-forks/ingress-nginx
+  BUILD_WORKFLOW: build.yml
+  PUBLISH_NAMESPACE: dyrnq
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    # A build takes minutes when the nginx base is cached and hours when it
+    # is not, so the job waits for the builds it starts.
+    timeout-minutes: 360
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          # The lock file is committed and pushed from here, and a push that
+          # raced with somebody else has to be replayed on top of it.
+          fetch-depth: 0
+
+      - name: Check the upstream releases
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          case "${PUBLISH}" in
+            false) args+=(--no-publish) ;;
+            *) args+=(--publish) ;;
+          esac
+          case "${DRY_RUN}" in
+            true) args+=(--dry-run) ;;
+          esac
+          scripts/check-upstream.sh \
+            --upstream-repo "${UPSTREAM_REPO}" \
+            --build-workflow "${BUILD_WORKFLOW}" \
+            --publish-namespace "${PUBLISH_NAMESPACE}" \
+            "${args[@]}"
