@@ -43,6 +43,13 @@ LOCK_FILE="${REPO_ROOT}/upstream.lock"
 UPSTREAM_REPO="chainguard-forks/ingress-nginx"
 BUILD_WORKFLOW="build.yml"
 PUBLISH_NAMESPACE="dyrnq"
+# The identity the lock file commits are made with. A runner has no git
+# identity of its own, so without this the commit fails with "Author
+# identity unknown" -- and, because the commit is made inside a function
+# that is called as a condition, the failure used to pass unnoticed. The
+# same identity the workflow sets, so the two agree.
+BOT_NAME="${BOT_NAME:-github-actions[bot]}"
+BOT_EMAIL="${BOT_EMAIL:-github-actions[bot]@users.noreply.github.com}"
 PUBLISH="true"
 DRY_RUN="false"
 FLOOR=""
@@ -309,14 +316,28 @@ approve() {
   rm -f "${tmp}"
 
   git -C "${REPO_ROOT}" add "${LOCK_FILE}"
-  git -C "${REPO_ROOT}" commit -q -m "Record ${tag} as an approved build source" \
+  # The identity is given on the command line rather than left to the
+  # repository configuration, because a runner has neither. And the result
+  # is checked: approve() is called as a condition, and bash turns "set -e"
+  # off inside a function that is called that way, so a failed commit would
+  # otherwise be stepped over and the lock file would not be recorded.
+  if ! git -C "${REPO_ROOT}" \
+    -c user.name="${BOT_NAME}" \
+    -c user.email="${BOT_EMAIL}" \
+    commit -q -m "Record ${tag} as an approved build source" \
     -m "Recorded by scripts/check-upstream.sh from the ${UPSTREAM_REPO} releases API." \
-    -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+    -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"; then
+    echo "ERROR: cannot record ${tag} in ${LOCK_FILE}" >&2
+    return 1
+  fi
 
   if ! git -C "${REPO_ROOT}" push origin HEAD:main; then
     # Somebody else pushed in the meantime -- replay our commit on top.
     git -C "${REPO_ROOT}" pull --rebase origin main
-    git -C "${REPO_ROOT}" push origin HEAD:main
+    if ! git -C "${REPO_ROOT}" push origin HEAD:main; then
+      echo "ERROR: cannot push ${LOCK_FILE} to origin/main" >&2
+      return 1
+    fi
   fi
 
   LOCK_SHA["${tag}"]="${sha}"

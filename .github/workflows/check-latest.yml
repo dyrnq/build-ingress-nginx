@@ -80,6 +80,16 @@ jobs:
           # raced with somebody else has to be replayed on top of it.
           fetch-depth: 0
 
+      - name: Set the git identity
+        # The job commits the lock file to this repository, and a runner has
+        # no git identity of its own: without this the commit fails with
+        # "Author identity unknown". The script passes the same identity to
+        # the commit itself, so the commit works whether it is made here or
+        # by somebody running the script on their own.
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
       - name: Check the upstream releases
         env:
           PUBLISH: ${{ inputs.publish }}

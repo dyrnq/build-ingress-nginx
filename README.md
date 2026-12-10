@@ -270,7 +270,9 @@ The work is done by `scripts/check-upstream.sh`:
    without being published is given up on.
 3. **Approve the source.** The tag and the commit it resolves to are written
    to `upstream.lock` and committed. That is what makes `check-source.sh`
-   accept the source, and a tag that is moved afterwards is refused.
+   accept the source, and a tag that is moved afterwards is refused. The
+   commit is made as `github-actions[bot]`, because a runner has no git
+   identity of its own (see pitfall 13).
 4. **Build and publish.** `build.yml` is dispatched with `publish=true`, and
    the check waits for the run to finish.
 
@@ -432,3 +434,17 @@ it. If that happens, publish under a different tag (for example
     `POST /repos/{owner}/{repo}/actions/workflows/{workflow}/dispatches`,
     which is what `scripts/check-upstream.sh` uses (it needs `actions:
     write`; `contents: write` is needed for the lock file commit).
+13. **A runner has no git identity, and a function called as a condition
+    does not stop on a failure.** The lock file commit is made on the
+    runner, and `actions/checkout` does not set `user.name`/`user.email`,
+    so the commit failed with "Author identity unknown". Nobody noticed,
+    because `approve()` is called as `if ! approve ...`, and bash turns
+    `set -e` off inside a function that is called that way: the script
+    stepped over the failed commit, pushed nothing ("Everything
+    up-to-date"), printed "recorded ... in upstream.lock" and went on to
+    dispatch a build that the lock file did not allow. The failure only
+    showed up on the first new release after the check was added -- before
+    that, every run stopped at "already published" and never touched git
+    at all. The identity is now given to the commit itself
+    (`github-actions[bot]`, the same one the workflow sets), and the
+    result of the commit is checked instead of being left to `set -e`.
