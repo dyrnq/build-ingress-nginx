@@ -267,7 +267,9 @@ The work is done by `scripts/check-upstream.sh`:
 2. **Decide what is left to do.** The build runs are the history: a version
    counts as published when its run succeeded *and* its "Push the images to
    Docker Hub" step succeeded. A version that has been built three times
-   without being published is given up on.
+   without being published is given up on. Only runs that got past the
+   source check count as attempts: a run that was refused before it built
+   anything did not try to build the version (see pitfall 13).
 3. **Approve the source.** The tag and the commit it resolves to are written
    to `upstream.lock` and committed. That is what makes `check-source.sh`
    accept the source, and a tag that is moved afterwards is refused. The
@@ -448,3 +450,6 @@ it. If that happens, publish under a different tag (for example
     at all. The identity is now given to the commit itself
     (`github-actions[bot]`, the same one the workflow sets), and the
     result of the commit is checked instead of being left to `set -e`.
+    The three builds the broken approval had caused were not attempts to
+    build v1.15.19 -- they died in the source check and built nothing --
+    so they do not count against the retry budget either.

@@ -200,13 +200,36 @@ runs_of() {
     | [.id, .status, (.conclusion // ""), .created_at] | @tsv'
 }
 
+# The steps of a run. They are fetched once per run and kept, because the
+# questions below all ask about the same steps.
+declare -A RUN_JOBS
+run_jobs() {
+  local run_id="$1"
+  if [ -z "${RUN_JOBS[${run_id}]:-}" ]; then
+    RUN_JOBS["${run_id}"]="$(api_get "/repos/${TARGET_REPO}/actions/runs/${run_id}/jobs?per_page=100")" ||
+      return 1
+  fi
+  printf '%s\n' "${RUN_JOBS[${run_id}]}"
+}
+
 # Whether a run published the images. A run that was dispatched with
 # publish=false has no such step, and that is not a publication.
 published_by_run() {
-  local run_id="$1"
   local conclusion
-  conclusion="$(api_get "/repos/${TARGET_REPO}/actions/runs/${run_id}/jobs?per_page=100" |
+  conclusion="$(run_jobs "$1" |
     jq -r '[.jobs[].steps[]? | select(.name == "Push the images to Docker Hub") | .conclusion] | first // "missing"')" ||
+    return 1
+  [ "${conclusion}" = "success" ]
+}
+
+# Whether a run got as far as building. A run that failed the source check
+# built nothing, so it is not an attempt to build the version: counting it
+# would let a failure of the approval step use up the retry budget of the
+# version it was meant to build.
+started_building() {
+  local conclusion
+  conclusion="$(run_jobs "$1" |
+    jq -r '[.jobs[].steps[]? | select(.name == "Check the source tree against upstream.lock") | .conclusion] | first // "missing"')" ||
     return 1
   [ "${conclusion}" = "success" ]
 }
@@ -438,13 +461,16 @@ for tag in "${tags[@]}"; do
 
     while IFS=$'\t' read -r run_id status conclusion _; do
       [ -n "${run_id:-}" ] || continue
-      attempts=$((attempts + 1))
       if [ "${status}" = "completed" ] && [ "${conclusion}" = "success" ] &&
          run_published "${run_id}"; then
         published=1
       fi
       if [ "${status}" != "completed" ]; then
+        # A run that is still going counts: it is an attempt in progress.
         running="${run_id}"
+        attempts=$((attempts + 1))
+      elif started_building "${run_id}"; then
+        attempts=$((attempts + 1))
       fi
     done < <(runs_of "${tag}")
 
