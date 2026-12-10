@@ -8,11 +8,12 @@
 #
 # Format: <repository> <tag> <commit>
 #
-# Recorded from the GitHub API on 2026-12-02.
+# Recorded from the GitHub API on 2026-12-10.
 #
 # Note that the upstream tag is "controller-<version>" while the image tag is
 # "<version>": controller-v1.15.18 -> v1.15.18.
 
+chainguard-forks/ingress-nginx controller-v1.15.19 92d1237b81a00acaa0e7b5f8757cf4a57bf615e7
 chainguard-forks/ingress-nginx controller-v1.15.18 63bf40738f2b82e974ce795eee036ac95ad5c204
 chainguard-forks/ingress-nginx controller-v1.15.17 ae56050508b1b4b562025530ad61b8311acc2e5a
 chainguard-forks/ingress-nginx controller-v1.15.16 29e7c87140a9d88ffd3cf26ff07852bb81dc0a4a
@@ -32,3 +33,4 @@ chainguard-forks/ingress-nginx controller-v1.15.3 a977b49956c00152960fa4966c24b5
 chainguard-forks/ingress-nginx controller-v1.15.2 8c5df2a4a76712fcab0f2d877e388f7491454721
 chainguard-forks/ingress-nginx controller-v1.15.1 0a5901f3c64f11e92e487799b8da3f00cca37515
 chainguard-forks/ingress-nginx controller-v1.15.0 e3b7b0ec0f0ba7f1609e9f374a6bf68ae7bd27bb
+
